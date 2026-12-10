@@ -27,6 +27,7 @@ fn bin() -> PathBuf {
 
 struct DaemonGuard {
     sock: PathBuf,
+    cleanup_dir: PathBuf,
 }
 
 impl Drop for DaemonGuard {
@@ -36,6 +37,7 @@ impl Drop for DaemonGuard {
             .arg(&self.sock)
             .arg("shutdown-server")
             .output();
+        let _ = fs::remove_dir_all(&self.cleanup_dir);
     }
 }
 
@@ -80,7 +82,10 @@ fn file_map(resp: &Value) -> Vec<(String, String, bool, bool)> {
 fn cli_auto_spawn_bser_v2_and_concurrent_callers() {
     let dir = temp_dir("spawn");
     let sock = dir.join("sw.sock");
-    let _guard = DaemonGuard { sock: sock.clone() };
+    let _guard = DaemonGuard {
+        sock: sock.clone(),
+        cleanup_dir: dir.clone(),
+    };
 
     // 8 concurrent callers invoke `get-sockname` with `--output-encoding bser-v2` (Buck2's exact command).
     let sock_arc = Arc::new(sock.clone());
@@ -118,7 +123,7 @@ fn cli_auto_spawn_bser_v2_and_concurrent_callers() {
         .unwrap();
     assert!(out.status.success());
 
-    fs::remove_dir_all(&dir).ok();
+    // Cleanup handled by DaemonGuard::drop (shutdown-server before removing temp dir).
 }
 
 #[test]
@@ -138,7 +143,10 @@ fn full_mutation_matrix_and_config_reload() {
     fs::write(root.join(".git/objects/obj1"), "vcs-ignored").unwrap();
 
     let sock = dir.join("sw.sock");
-    let _guard = DaemonGuard { sock: sock.clone() };
+    let _guard = DaemonGuard {
+        sock: sock.clone(),
+        cleanup_dir: dir.clone(),
+    };
 
     let out = Command::new(bin())
         .args(["--sockname"])
@@ -270,7 +278,7 @@ fn full_mutation_matrix_and_config_reload() {
     let files = file_map(&q);
     assert!(files.contains(&("src/link".into(), "l".into(), false, false)), "got {files:?}");
 
-    fs::remove_dir_all(&dir).ok();
+    // Cleanup handled by DaemonGuard::drop (shutdown-server before removing temp dir).
 }
 
 #[test]
@@ -297,7 +305,10 @@ fn real_buck2_end_to_end() {
     let fake_bin = dir.join("bin");
     let fake_home = dir.join("home");
     let sock = dir.join("sw.sock");
-    let _guard = DaemonGuard { sock: sock.clone() };
+    let _guard = DaemonGuard {
+        sock: sock.clone(),
+        cleanup_dir: dir.clone(),
+    };
 
     fs::create_dir_all(&proj).unwrap();
     fs::create_dir_all(&fake_bin).unwrap();
@@ -452,7 +463,7 @@ copy_file_rule = rule(
     assert_file_status_clean(&["pkg/a.txt", "pkg"], "after statwatch restart");
 
     let _ = run_buck2(&["kill"]);
-    fs::remove_dir_all(&dir).ok();
+    // Cleanup handled by DaemonGuard::drop (shutdown-server before removing temp dir).
 }
 
 #[test]
@@ -489,6 +500,7 @@ fn real_buck2_discovers_via_path_without_watchman_sock() {
     };
     let _guard = DaemonGuard {
         sock: expected_sock.clone(),
+        cleanup_dir: dir.clone(),
     };
 
     fs::write(proj.join(".buckroot"), "").unwrap();
@@ -557,7 +569,7 @@ copy_file_rule = rule(impl = _copy_impl, attrs = {"src": attrs.source()})
     );
 
     let _ = run_buck2(&["kill"]);
-    fs::remove_dir_all(&dir).ok();
+    // Cleanup handled by DaemonGuard::drop (shutdown-server before removing temp dir).
 }
 
 #[test]
@@ -571,7 +583,10 @@ fn concurrent_queries_are_linearizable() {
     }
 
     let sock = dir.join("sw.sock");
-    let _guard = DaemonGuard { sock: sock.clone() };
+    let _guard = DaemonGuard {
+        sock: sock.clone(),
+        cleanup_dir: dir.clone(),
+    };
     let out = Command::new(bin())
         .args(["--sockname"])
         .arg(&sock)
@@ -629,5 +644,5 @@ fn concurrent_queries_are_linearizable() {
         }
     }
 
-    fs::remove_dir_all(&dir).ok();
+    // Cleanup handled by DaemonGuard::drop (shutdown-server before removing temp dir).
 }

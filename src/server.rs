@@ -719,16 +719,31 @@ pub fn run_server(sock_path: PathBuf) -> io::Result<()> {
 
     let listener = UnixListener::bind(&sock_path)?;
     listener.set_nonblocking(false)?;
+    let sock_ino = fs::symlink_metadata(&sock_path).ok().map(|m| {
+        use std::os::unix::fs::MetadataExt;
+        (m.dev(), m.ino())
+    });
 
     let state = Arc::new(ServerState::new(sock_path.clone()));
 
-    // Background reaper wakes once a minute to release memory for deleted/idle watches.
+    // Background reaper wakes once a minute to release memory for deleted/idle watches
+    // and exits if our listening socket was removed or replaced externally.
     let reaper_state = state.clone();
     thread::spawn(move || {
         while !reaper_state.shutdown.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_secs(60));
             if reaper_state.shutdown.load(Ordering::Relaxed) {
                 break;
+            }
+            let current_ino = fs::symlink_metadata(&reaper_state.sock_path)
+                .ok()
+                .map(|m| {
+                    use std::os::unix::fs::MetadataExt;
+                    (m.dev(), m.ino())
+                });
+            if current_ino != sock_ino {
+                reaper_state.shutdown.store(true, Ordering::SeqCst);
+                std::process::exit(0);
             }
             reaper_state.reap_idle_roots();
         }
